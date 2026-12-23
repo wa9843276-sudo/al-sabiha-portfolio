@@ -1,0 +1,52 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';connect-src https://api.github.com">
+<title>Admin</title><style>body{font:16px Arial;max-width:600px;margin:30px auto;padding:0 16px}input,select,button{font:inherit;padding:10px;margin:4px 0;width:100%;box-sizing:border-box}li button{width:auto;padding:4px 10px;margin-left:8px}</style></head><body>
+<h1>Website admin</h1><p id="msg" role="status"></p>
+<div id="login"><input id="repo" placeholder="username/repository"><input id="branch" value="main" placeholder="Branch"><input id="token" type="password" placeholder="GitHub token" autocomplete="off"><button id="go">Log in</button></div>
+<div id="panel" hidden>
+<h2>Add project</h2><input id="pn" placeholder="Client or project name"><input id="pl" placeholder="Location"><select id="pa"><option>Hamriyah Free Zone</option><option>Abu Dhabi</option><option value="">Dubai / Other</option></select><button id="ap">Add project</button>
+<h2>Add company</h2><input id="cn" placeholder="Company name"><input id="cl" placeholder="Trade licence number"><input id="ca" placeholder="Licensing authority"><button id="ac">Add company</button>
+<div id="list"></div></div>
+<script>
+const $=id=>document.getElementById(id),say=t=>$('msg').textContent=t;
+let repo,branch,token,busy=false;
+const api=(path,opt={})=>fetch('https://api.github.com/repos/'+repo+path,{...opt,cache:'no-store',headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json'}});
+async function load(){
+  const r=await api('/contents/data.json?ref='+encodeURIComponent(branch));
+  if(r.status==404)return{data:{projects:[],companies:[]}};
+  if(!r.ok)throw Error('Could not read data (error '+r.status+')');
+  const j=await r.json();
+  return{sha:j.sha,data:JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(j.content.replace(/\n/g,'')),c=>c.charCodeAt(0))))};
+}
+async function save(change){
+  if(busy)return false;busy=true;say('Saving…');
+  try{
+    const{sha,data}=await load();change(data);
+    const bytes=new TextEncoder().encode(JSON.stringify(data,null,1));
+    const r=await api('/contents/data.json',{method:'PUT',body:JSON.stringify({message:'Update website data',branch,sha,content:btoa(Array.from(bytes,b=>String.fromCharCode(b)).join(''))})});
+    if(!r.ok)throw Error('Not saved (error '+r.status+'). Check token permission and branch.');
+    draw(data);say('Saved. The website updates in a few minutes.');return true;
+  }catch(e){say(e.message);return false}finally{busy=false}
+}
+function draw(data){
+  $('list').textContent='';
+  for(const type of['projects','companies']){
+    const h=document.createElement('h2'),u=document.createElement('ul');h.textContent='Added '+type;
+    data[type].forEach((row,i)=>{const li=document.createElement('li'),b=document.createElement('button');li.textContent=row[0];b.textContent='Delete';
+      b.onclick=()=>save(d=>{if(JSON.stringify(d[type][i])!==JSON.stringify(row))throw Error('List changed. Reload the page.');d[type].splice(i,1)});li.append(b);u.append(li)});
+    $('list').append(h,u);
+  }
+}
+$('go').onclick=async()=>{
+  repo=$('repo').value.trim();branch=$('branch').value.trim();token=$('token').value.trim();say('Checking…');
+  try{
+    const r=await api('');if(!r.ok||!(await r.json()).permissions?.push)throw Error('Login failed. Check repository name and token.');
+    draw((await load()).data);$('token').value='';$('login').hidden=true;$('panel').hidden=false;say('');
+  }catch(e){say(e.message)}
+};
+function add(btn,type,ids){$(btn).onclick=async()=>{
+  const row=ids.map(i=>$(i).value.trim());if(!row[0])return say('Name is required.');
+  if(await save(d=>d[type].push(row)))ids.filter(i=>i!='pa').forEach(i=>$(i).value='');
+}}
+add('ap','projects',['pn','pl','pa']);add('ac','companies',['cn','cl','ca']);
+</script></body></html>
